@@ -1302,7 +1302,7 @@ export default function MapPage({active=true}){
       if(rerouteRequest.current===epoch){rerouteRequest.current=null;setRecalculating(false);}
     }
   }
-  // Two coherent GPS fixes confirm a deviation; do not stall for 25 seconds.
+  // Two coherent GPS fixes confirm a deviation, even when coordinates and accuracy are unchanged.
   useEffect(()=>{
     if(simActive||navigator.onLine===false||!active||!navMode||!hasLiveGPS||!route?.geometry||demoRoute||recalculating||!dest)return;
     const now=Date.now(),fix=lastGpsFix.current;
@@ -1314,7 +1314,7 @@ export default function MapPage({active=true}){
     });
     rerouteState.current=decision.state;
     if(decision.reroute)void recalculateNavigationRoute();
-  },[navMode,userCoords?.[0],userCoords?.[1],telemetry?.accuracy,route,dest?.id,recalculating,routeVehicle]);
+  },[active,navMode,simActive,hasLiveGPS,userCoords?.[0],userCoords?.[1],telemetry?.accuracy,telemetry?.sourceAt,route,demoRoute,dest?.id,recalculating,routeVehicle]);
 
   // The only readout lives beside the street name when a route is ACTIVE.
   // Never render it on the initial map or next to the location card.

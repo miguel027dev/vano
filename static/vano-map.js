@@ -161,26 +161,40 @@ try{navigator.getBattery?.().then(b=>{const sync=()=>{const saving=!b.charging&&
 // Navigation stability: do not reroute on a couple of noisy GPS fixes or nearby street entrances.
 const NAV_OFF_ROUTE_MIN_TRAVEL_M=26,NAV_OFF_ROUTE_MIN_TIME_MS=2200,NAV_OFF_ROUTE_MAX_ACCURACY_M=95;
 let offRouteStartedAt=0,offRouteTravelM=0,offRouteStartRaw=null,offRouteLastRaw=null,offRoutePeakM=0,offRouteClearHits=0;
-function resetOffRouteTracker(){offRouteStartedAt=0;offRouteTravelM=0;offRouteStartRaw=null;offRouteLastRaw=null;offRoutePeakM=0;offRouteClearHits=0;offRouteCount=0}
+let stationaryOffRoute=null;
+function confirmStationaryOffRoute(raw,acc,now){
+  const at=raw.ts;
+  if(acc>16||(raw.speed!=null&&raw.speed>1)||!Number.isFinite(at)||at<now-6500||at>now+1000){stationaryOffRoute=null;return false}
+  const anchor=stationaryOffRoute;
+  if(anchor&&at<=anchor.lastAt)return false;
+  if(!anchor||at-anchor.lastAt>6500||hav([anchor.lon,anchor.lat],[raw.lon,raw.lat])>10){
+    stationaryOffRoute={lat:raw.lat,lon:raw.lon,startAt:at,lastAt:at};return false
+  }
+  anchor.lastAt=at;return at-anchor.startAt>=NAV_OFF_ROUTE_MIN_TIME_MS
+}
+function resetOffRouteTracker(){offRouteStartedAt=0;offRouteTravelM=0;offRouteStartRaw=null;offRouteLastRaw=null;offRoutePeakM=0;offRouteClearHits=0;offRouteCount=0;stationaryOffRoute=null}
 function offRouteThreshold(raw){const acc=Math.max(4,Number.isFinite(+raw?.accuracy)?+raw.accuracy:35);return Math.max(48,Math.min(105,acc*1.48))}
 function updateOffRouteTracker(raw,offRoute){
   if(!raw||!Number.isFinite(+offRoute)||!Number.isFinite(+raw.lat)||!Number.isFinite(+raw.lon))return false;
   const acc=Math.max(1,Number.isFinite(+raw.accuracy)?+raw.accuracy:999),threshold=offRouteThreshold(raw),now=Date.now();
   // Poor GPS must not erase an already established deviation. We simply pause accumulation.
-  if(acc>NAV_OFF_ROUTE_MAX_ACCURACY_M){offRouteClearHits=0;return false}
+  if(acc>NAV_OFF_ROUTE_MAX_ACCURACY_M){offRouteClearHits=0;stationaryOffRoute=null;return false}
   const confident=offRoute>threshold;
   if(!confident){
+    stationaryOffRoute=null;
     if(!offRouteStartedAt)return false;
     // Require several clearly-on-route fixes before clearing the deviation state.
     if(offRoute<threshold*.58)offRouteClearHits++;else offRouteClearHits=Math.max(0,offRouteClearHits-1);
     if(offRouteClearHits>=3)resetOffRouteTracker();
     return false
   }
+  // Accurate, stable fixes beyond the normal threshold can confirm a deviation without travel.
+  const stationaryConfirmed=confirmStationaryOffRoute(raw,acc,now);
   offRouteClearHits=0;const point={lat:+raw.lat,lon:+raw.lon,accuracy:acc,speed:Number.isFinite(+raw.speed)?Math.max(0,+raw.speed):0,heading:Number.isFinite(+raw.heading)?+raw.heading:null};
   if(!offRouteStartedAt){offRouteStartedAt=now;offRouteStartRaw=point;offRouteLastRaw=point;offRouteTravelM=0;offRoutePeakM=+offRoute||0;offRouteCount=1;return false}
   offRouteCount++;offRoutePeakM=Math.max(offRoutePeakM,+offRoute||0);
   if(offRouteLastRaw){const step=hav([offRouteLastRaw.lon,offRouteLastRaw.lat],[point.lon,point.lat]);const plausible=Math.max(80,Math.min(210,Math.max(acc,offRouteLastRaw.accuracy||acc)*3));if(Number.isFinite(step)&&step<=plausible)offRouteTravelM+=step}
-  offRouteLastRaw=point;return offRouteEligibleForReroute()
+  offRouteLastRaw=point;return stationaryConfirmed||offRouteEligibleForReroute()
 }
 function offRouteEligibleForReroute(){if(!offRouteStartedAt)return false;const elapsed=Date.now()-offRouteStartedAt,straight=offRouteStartRaw&&offRouteLastRaw?hav([offRouteStartRaw.lon,offRouteStartRaw.lat],[offRouteLastRaw.lon,offRouteLastRaw.lat]):0,acc=Math.max(1,+offRouteLastRaw?.accuracy||999),speed=Math.max(0,+offRouteLastRaw?.speed||0),strong=offRoutePeakM>=Math.max(58,offRouteThreshold(offRouteLastRaw)*1.35),excellent=acc<=26;const minTime=strong&&excellent?1350:excellent?NAV_OFF_ROUTE_MIN_TIME_MS:acc<=55?3000:4300,minTravel=strong&&excellent?16:excellent?NAV_OFF_ROUTE_MIN_TRAVEL_M:acc<=55?36:54;return elapsed>=minTime&&(offRouteTravelM>=minTravel||straight>=minTravel||offRoutePeakM>=Math.max(minTravel,offRouteThreshold(offRouteLastRaw)*1.12)||(speed>7&&strong&&elapsed>=1200))}
 let destinationConfirmed=false,parkingController=null,parkingCache=new Map(),activeParkingItems=[];
