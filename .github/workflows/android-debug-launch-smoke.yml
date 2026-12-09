@@ -1,0 +1,79 @@
+name: Android debug launch smoke
+on:
+  push:
+    branches: [qa/android-gps-smoke-20261209]
+    paths: [.github/workflows/android-debug-launch-smoke.yml]
+permissions:
+  contents: read
+jobs:
+  launch-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: eb906894314f53de9e41a242e051e82dbb39b4b2
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 emulator system-images;android-35;default;x86_64'
+      - name: Build debug candidate without project credentials
+        shell: bash
+        working-directory: android-vanu
+        run: |
+          cat >> app/build.gradle <<'GRADLE'
+          googleServices {
+              missingGoogleServicesStrategy = com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy.IGNORE
+          }
+          GRADLE
+          bash ./gradlew :app:assembleDebug --no-daemon
+      - name: Launch on Android 35 and check guest map
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          emulator -accel-check
+          echo no | avdmanager create avd --force --name vanoqa --package 'system-images;android-35;default;x86_64'
+          emulator -avd vanoqa -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          ep=$!
+          trap 'kill "$ep" 2>/dev/null || true' EXIT
+          export ANDROID_SERIAL=emulator-5554
+          for i in $(seq 1 40); do
+            kill -0 "$ep"
+            if timeout 3 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' | grep -qx 1; then break; fi
+            test "$i" -lt 40
+            sleep 3
+          done
+          apk=android-vanu/app/build/outputs/apk/debug/app-debug.apk
+          sha256sum "$apk"
+          adb shell getprop ro.build.version.sdk
+          adb shell dumpsys webviewupdate | grep 'Current WebView package'
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb install "$apk"
+          adb shell pm grant com.vano.maps android.permission.ACCESS_COARSE_LOCATION
+          adb shell pm grant com.vano.maps android.permission.ACCESS_FINE_LOCATION
+          adb shell am start -W -n com.vano.maps/com.vano.maps.fluidez.MainActivity
+          show() {
+            adb shell uiautomator dump /sdcard/vanoqa.xml >/dev/null
+            adb pull /sdcard/vanoqa.xml "$RUNNER_TEMP/vanoqa.xml" >/dev/null 2>&1
+          }
+          for i in $(seq 1 10); do
+            if show && grep -Eiq 'destino|pesquisar|search|localização' "$RUNNER_TEMP/vanoqa.xml"; then echo 'Guest map accessibility controls observed'; break; fi
+            test "$i" -lt 10
+            sleep 5
+          done
+          adb emu geo fix -46.6558 -23.5614
+          sleep 4
+          adb shell dumpsys location | grep -F com.vano.maps
+          adb shell input keyevent KEYCODE_HOME
+          adb shell am start -W -n com.vano.maps/com.vano.maps.fluidez.MainActivity
+          adb emu geo fix -46.6560 -23.5615
+          show
+          grep -Eiq 'destino|pesquisar|search|localização' "$RUNNER_TEMP/vanoqa.xml"
+          adb shell pidof com.vano.maps
