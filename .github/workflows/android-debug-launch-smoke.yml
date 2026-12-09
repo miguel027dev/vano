@@ -37,6 +37,11 @@ jobs:
           set -euo pipefail
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          if ! command -v avdmanager >/dev/null; then
+            avd_bin=$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/avdmanager' -print -quit)
+            export PATH="${avd_bin%/*}:$PATH"
+          fi
           emulator -accel-check
           echo no | avdmanager create avd --force --name vanoqa --package 'system-images;android-35;default;x86_64'
           emulator -avd vanoqa -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on > "$RUNNER_TEMP/emulator.log" 2>&1 &
@@ -44,7 +49,7 @@ jobs:
           trap 'kill "$ep" 2>/dev/null || true' EXIT
           export ANDROID_SERIAL=emulator-5554
           for i in $(seq 1 40); do
-            kill -0 "$ep"
+            if ! kill -0 "$ep"; then grep -Ei "error|fatal|panic" "$RUNNER_TEMP/emulator.log" | tail -12 || true; exit 1; fi
             if timeout 3 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' | grep -qx 1; then break; fi
             test "$i" -lt 40
             sleep 3
@@ -64,7 +69,7 @@ jobs:
             adb pull /sdcard/vanoqa.xml "$RUNNER_TEMP/vanoqa.xml" >/dev/null 2>&1
           }
           for i in $(seq 1 10); do
-            if show && grep -Eiq 'destino|pesquisar|search|localização' "$RUNNER_TEMP/vanoqa.xml"; then echo 'Guest map accessibility controls observed'; break; fi
+            if show && grep -Fq 'package="com.vano.maps"' "$RUNNER_TEMP/vanoqa.xml" && grep -Eiq 'destino|pesquisar|search|localização' "$RUNNER_TEMP/vanoqa.xml"; then echo 'Guest map accessibility controls observed'; break; fi
             test "$i" -lt 10
             sleep 5
           done
