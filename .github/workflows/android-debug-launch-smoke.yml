@@ -43,7 +43,27 @@ jobs:
             export PATH="${avd_bin%/*}:$PATH"
           fi
           emulator -accel-check
-          echo no | avdmanager create avd --force --name vanoqa --package 'system-images;android-35;default;x86_64'
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/vano-avd"
+          mkdir -p "$ANDROID_AVD_HOME/vanoqa.avd"
+          test -f "$ANDROID_HOME/system-images/android-35/default/x86_64/system.img"
+          printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/vanoqa.avd" > "$ANDROID_AVD_HOME/vanoqa.ini"
+          cat > "$ANDROID_AVD_HOME/vanoqa.avd/config.ini" <<'AVD'
+          AvdId=vanoqa
+          abi.type=x86_64
+          hw.cpu.arch=x86_64
+          hw.cpu.ncore=2
+          hw.lcd.density=240
+          hw.lcd.width=720
+          hw.lcd.height=1280
+          hw.ramSize=2048
+          hw.gpu.enabled=yes
+          hw.gps=yes
+          disk.dataPartition.size=2G
+          image.sysdir.1=system-images/android-35/default/x86_64/
+          tag.id=default
+          tag.display=Default
+          AVD
+          emulator -list-avds | grep -x vanoqa
           emulator -avd vanoqa -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on > "$RUNNER_TEMP/emulator.log" 2>&1 &
           ep=$!
           trap 'kill "$ep" 2>/dev/null || true' EXIT
